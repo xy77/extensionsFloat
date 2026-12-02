@@ -65,7 +65,6 @@
 
   if (isExternalPreviewPage()) {
     installExternalPreviewReceiver();
-    return;
   }
 
   // 防止重复注入
