@@ -304,6 +304,14 @@
     }
 
     /* 玻璃态面板 */
+    #wrapper.opening-code-editor {
+      transition: left 150ms ease-out, top 150ms ease-out;
+    }
+
+    #wrapper.opening-code-editor .glass-panel {
+      transition: opacity 150ms ease-out, transform 150ms ease-out;
+    }
+
     .glass-panel {
       position: absolute;
       right: 0;
@@ -395,6 +403,82 @@
       width: 0;
       height: 0;
       display: none;
+    }
+
+    #replace-code-dialog {
+      position: fixed;
+      box-sizing: border-box;
+      width: 416px;
+      max-width: calc(100vw - 32px);
+      padding: 24px;
+      border: 0;
+      border-radius: 8px;
+      background: #fff;
+      color: rgba(0, 0, 0, .88);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, .14), 0 3px 6px rgba(0, 0, 0, .08);
+      font: 14px/1.57 system-ui, -apple-system, sans-serif;
+    }
+
+    #replace-code-dialog::backdrop {
+      background: rgba(0, 0, 0, .45);
+    }
+
+    .replace-code-message {
+      display: flex;
+      gap: 12px;
+    }
+
+    .replace-code-icon {
+      flex: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #faad14;
+      color: #fff;
+      font: 700 16px/22px system-ui, sans-serif;
+      text-align: center;
+    }
+
+    #replace-code-title {
+      margin: 0 0 8px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    #replace-code-description { margin: 0; }
+
+    .replace-code-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 24px;
+    }
+
+    .replace-code-actions button {
+      padding: 4px 15px;
+      border: 1px solid #d9d9d9;
+      border-radius: 6px;
+      background: #fff;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .replace-code-actions button:focus-visible {
+      outline: 2px solid #1677ff;
+      outline-offset: 2px;
+    }
+
+    #replace-code-confirm {
+      border-color: #d32029;
+      background: #d32029;
+      color: #fff;
+    }
+
+    #replace-code-confirm:hover {
+      border-color: #b91c24;
+      background: #b91c24;
     }
 
 	    #download-dialog {
@@ -723,6 +807,24 @@
     </div>
   `;
   shadow.appendChild(wrapper);
+  const replaceCodeDialog = document.createElement('dialog');
+  replaceCodeDialog.id = 'replace-code-dialog';
+  replaceCodeDialog.setAttribute('aria-labelledby', 'replace-code-title');
+  replaceCodeDialog.setAttribute('aria-describedby', 'replace-code-description');
+  replaceCodeDialog.innerHTML = `
+    <div class="replace-code-message">
+      <span class="replace-code-icon" aria-hidden="true">!</span>
+      <div>
+        <h2 id="replace-code-title">提示</h2>
+        <p id="replace-code-description">编辑器内有内容，是否丢弃并替换？</p>
+      </div>
+    </div>
+    <div class="replace-code-actions">
+      <button id="replace-code-cancel" type="button" autofocus>取消</button>
+      <button id="replace-code-confirm" type="button">丢弃并替换</button>
+    </div>
+  `;
+  shadow.appendChild(replaceCodeDialog);
 
     const floatBtn = shadow.getElementById('float-btn');
 	    const updateBadge = shadow.getElementById('update-badge');
@@ -4076,12 +4178,12 @@ createRoot(document.getElementById('root')).render(
 	      node.getAttribute('data-line-number') !== null;
 	  }
 
-	  function readQianwenCode(element) {
+	  function readQianwenCode(element, preserveWhitespace) {
 	    const clone = element.cloneNode(true);
 	    Array.from(clone.querySelectorAll('span, div, td, i, b, em, small')).forEach((node) => {
 	      if (isQianwenLineNumberNode(node)) node.remove();
 	    });
-	    return stripQianwenLineNumbers(clone.textContent);
+	    return preserveWhitespace ? clone.textContent : stripQianwenLineNumbers(clone.textContent);
 	  }
 
 	  // 豆包把行号渲染成真实 DOM 节点，且往往没有 line-number 类名。
@@ -4108,13 +4210,15 @@ createRoot(document.getElementById('root')).render(
   // textContent 会丢掉 div / br / 按行渲染容器带来的换行：豆包的代码块常把每一行
   // 拆成一个 <div class="line">，直接用 textContent 会把整段代码拼成一行，
   // postMessage 里的内容因此「缺行 / 挤成一行」，预览样式自然与手动复制时不同。
-  function collectHostCodeText(root, isLineNumberNode) {
+  function collectHostCodeText(root, isLineNumberNode, preserveWhitespace) {
     let out = '';
+    let endsWithBlockBreak = false;
     const blockTags = new Set(['DIV', 'P', 'LI', 'TR', 'SECTION']);
 
     function walk(node) {
       if (node.nodeType === 3) {
         out += node.nodeValue;
+        if (node.nodeValue) endsWithBlockBreak = false;
         return;
       }
       if (node.nodeType !== 1) return;
@@ -4122,6 +4226,7 @@ createRoot(document.getElementById('root')).render(
       const element = node;
       if (element.tagName === 'BR') {
         out += '\n';
+        endsWithBlockBreak = false;
         return;
       }
       if (isLineNumberNode(element)) return;
@@ -4133,16 +4238,24 @@ createRoot(document.getElementById('root')).render(
         isBlock = /^(block|flex|grid|list-item|table-row|flow-root)$/.test(display);
       }
 
-      if (isBlock && out && !out.endsWith('\n')) out += '\n';
+      if (isBlock && out && !out.endsWith('\n')) {
+        out += '\n';
+        endsWithBlockBreak = true;
+      }
+      const lineStart = out.length;
       Array.from(element.childNodes).forEach(walk);
-      if (isBlock && !out.endsWith('\n')) out += '\n';
+      if (isBlock && (!out.endsWith('\n') || (preserveWhitespace && element !== root && out.length === lineStart))) {
+        out += '\n';
+        endsWithBlockBreak = true;
+      }
     }
 
     walk(root);
+    if (preserveWhitespace) return endsWithBlockBreak ? out.slice(0, -1) : out;
     return out.replace(/\n{3,}/g, '\n\n');
   }
 
-  function readDoubaoCode(element) {
+  function readDoubaoCode(element, preserveWhitespace) {
     if (!element) return '';
 
     // 一个 <pre> 里可能有多个并列 <code>（每行一个），只取第一个就会丢掉后面的代码。
@@ -4151,28 +4264,28 @@ createRoot(document.getElementById('root')).render(
       : Array.from(element.querySelectorAll('code')).filter((item) => !item.querySelector('code'));
 
     if (codes.length > 1) {
-      return codes
-        .map((code) => collectHostCodeText(code, isDoubaoLineNumberNode))
-        .join('\n')
-        .replace(/\n{3,}/g, '\n\n');
+      const text = codes.map((code) => collectHostCodeText(code, isDoubaoLineNumberNode, preserveWhitespace)).join('\n');
+      return preserveWhitespace ? text : text.replace(/\n{3,}/g, '\n\n');
     }
 
-    const structured = collectHostCodeText(element, isDoubaoLineNumberNode);
+    const structured = collectHostCodeText(element, isDoubaoLineNumberNode, preserveWhitespace);
+    if (preserveWhitespace) return structured;
     const plain = stripQianwenLineNumbers(element.textContent || '');
 
     // 行号被剔除后 structured 会略短；若短得离谱说明结构化提取漏了内容，退回纯文本。
     return structured.length >= plain.length * 0.6 ? structured : plain;
   }
 
-  function readHostCode(element) {
+  function readHostCode(element, { preserveWhitespace = false } = {}) {
     if (!element) return '';
     if (isDoubaoCodeBlockPage()) {
-      return normalizeExtractedGeminiCode(stripQianwenLineNumbers(readDoubaoCode(element)));
+      const text = readDoubaoCode(element, preserveWhitespace);
+      return preserveWhitespace ? text : normalizeExtractedGeminiCode(stripQianwenLineNumbers(text));
     }
     const codeElement = element.querySelector('code');
     const target = codeElement || element;
-    const raw = isQianwenCodeBlockPage() ? readQianwenCode(target) : target.textContent;
-    return normalizeExtractedGeminiCode(raw);
+    const raw = isQianwenCodeBlockPage() ? readQianwenCode(target, preserveWhitespace) : target.textContent;
+    return preserveWhitespace ? raw : normalizeExtractedGeminiCode(raw);
   }
 
 	  // 主流 markdown 渲染器用 <pre><code>；少数站点只有独立的多行 <code>。
@@ -4514,15 +4627,63 @@ createRoot(document.getElementById('root')).render(
     });
   }
 
+  let pendingCodeReplacement = null;
+  let codeEditorMotionTimer = null;
+
+  function openCodeInEditor(code) {
+    editor.value = code;
+    recordEditorContent(editor.value);
+    const { width, height } = memoViewport();
+    window.clearTimeout(codeEditorMotionTimer);
+    // 覆盖拖动回弹的行内过渡，并先提交当前位置，让新位置从当前画面渐进过渡。
+    wrapper.style.transition = '';
+    wrapper.classList.add('opening-code-editor');
+    const ballWidth = wrapper.offsetWidth;
+    state.x = Math.max(0, width * 0.9 - ballWidth);
+    state.y = height * 0.1;
+    showPanel();
+    codeEditorMotionTimer = window.setTimeout(() => {
+      wrapper.classList.remove('opening-code-editor');
+    }, 150);
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(0, 0);
+    editor.scrollTop = 0;
+  }
+
+  function editHostCode(element) {
+    const code = readHostCode(element, { preserveWhitespace: true });
+    if (!code || replaceCodeDialog.open) return;
+    if (editor.value.length === 0) {
+      openCodeInEditor(code);
+      return;
+    }
+    pendingCodeReplacement = code;
+    replaceCodeDialog.showModal();
+  }
+
+  shadow.getElementById('replace-code-cancel').addEventListener('click', () => {
+    pendingCodeReplacement = null;
+    replaceCodeDialog.close();
+  });
+  replaceCodeDialog.addEventListener('cancel', () => {
+    pendingCodeReplacement = null;
+  });
+  shadow.getElementById('replace-code-confirm').addEventListener('click', () => {
+    const code = pendingCodeReplacement;
+    pendingCodeReplacement = null;
+    replaceCodeDialog.close();
+    if (code !== null) openCodeInEditor(code);
+  });
+
   function ensureHostCodeActions(element, codeId, footer, variant) {
     const longCode = readHostCode(element).split('\n').length > 15;
     if (!longCode && collapsedHostCodeIds.delete(codeId)) applyHostCodeCollapse(element, false);
     const actions = variant === 'top'
-      ? [['collapse', '折叠'], ['scroll-down', '向下滚动']]
-      : [['collapse', '折叠'], ['scroll-up', '向上滚动'], ['copy', '复制']];
+      ? [['collapse', '折叠'], ['scroll-down', '向下滚动'], ['edit', '编辑']]
+      : [['collapse', '折叠'], ['scroll-up', '向上滚动'], ['edit', '编辑'], ['copy', '复制']];
     for (const [action, label] of actions) {
       let button = footer.querySelector(`[data-float-code-action="${action}"]`);
-      if (action !== 'copy' && !longCode) {
+      if (!longCode && (action === 'collapse' || action.startsWith('scroll-'))) {
         if (button) button.remove();
         continue;
       }
@@ -4553,6 +4714,8 @@ createRoot(document.getElementById('root')).render(
               button.textContent = '复制失败';
             }
             copyTimer = window.setTimeout(() => { button.textContent = '复制'; }, 1000);
+          } else if (action === 'edit') {
+            editHostCode(code);
           } else if (action === 'scroll-up' || action === 'scroll-down') {
             scrollHostReplyToCenter(code, action === 'scroll-down' ? 'bottom' : 'top');
           } else {
